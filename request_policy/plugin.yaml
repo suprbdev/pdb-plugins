@@ -1,0 +1,22 @@
+api: 1
+name: request_policy
+version: 0.1.0
+description: Requires claims, and allows or denies operations by name.
+products: [pdbq, pdbr]
+priority: 100
+
+settings:
+  required_claims:
+    type: strings
+    doc: Claims every operation must have, not empty.
+  allow:
+    type: strings
+    doc: The only operations allowed, as TYPE:TARGET with * as a wildcard.
+  deny:
+    type: strings
+    doc: Operations refused, as TYPE:TARGET with * as a wildcard. Wins over allow.
+
+module: {file: plugin.wasm, sha256: MODULE_SHA256}
+
+request:
+  claims: [$required_claims]

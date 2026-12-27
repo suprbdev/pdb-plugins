@@ -1,0 +1,21 @@
+api: 1
+name: name_case
+version: 0.1.0
+description: Changes the case of field names and REST paths.
+products: [pdbq, pdbr]
+
+settings:
+  fields:
+    type: string
+    default: camel
+    doc: Case of columns, computed columns and relations - camel, snake or keep.
+  paths:
+    type: string
+    default: keep
+    doc: Case of resource and function paths in pdbr - kebab, camel, snake or keep.
+
+module: {file: plugin.wasm, sha256: MODULE_SHA256}
+
+names:
+  pdbq: [field_name, computed_field, relation_forward, relation_forward_many, relation_backward, relation_backward_one]
+  pdbr: [field_name, computed_field, relation_forward, relation_backward, resource_path, rpc_name]
