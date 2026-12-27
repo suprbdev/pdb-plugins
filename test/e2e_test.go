@@ -105,20 +105,15 @@ func withDatabase(run func() int) (code int, err error) {
 	return run(), nil
 }
 
-// container creates a container of product that loads plugin with settings, a
-// YAML flow mapping, and runs args. It is read-only, as a careful operator
-// would run it.
-func container(t *testing.T, product, plugin, settings string, args ...string) string {
+// load is a plugin to load, and its settings as a YAML flow mapping.
+type load struct{ plugin, settings string }
+
+// container creates a container of product that loads plugins and runs args.
+func container(t *testing.T, product string, plugins []load, args ...string) string {
 	t.Helper()
 	sums, err := os.ReadFile("../dist/checksums.txt")
 	if err != nil {
 		t.Fatal(err)
-	}
-	var hash string
-	for _, line := range strings.Split(string(sums), "\n") {
-		if h, ok := strings.CutSuffix(line, "  "+plugin+"/plugin.yaml"); ok {
-			hash = h
-		}
 	}
 	config := fmt.Sprintf(`database: {url: %q}
 schema: {schemas: [shop]}
@@ -126,16 +121,21 @@ auth: {mode: headers, headers: {trusted_proxies: ["0.0.0.0/0"]}}
 roles: {switch: false}
 plugins:
   load:
-    - path: /plugins/%s
-      sha256: %q
-      allow: [names, request]
-      settings: %s
-`, database, plugin, hash, settings)
+`, database)
 	dir := t.TempDir()
-	if err := os.WriteFile(filepath.Join(dir, "config.yaml"), []byte(config), 0o644); err != nil {
-		t.Fatal(err)
+	for _, l := range plugins {
+		var hash string
+		for _, line := range strings.Split(string(sums), "\n") {
+			if h, ok := strings.CutSuffix(line, "  "+l.plugin+"/plugin.yaml"); ok {
+				hash = h
+			}
+		}
+		config += fmt.Sprintf("    - {path: /plugins/%s, sha256: %q, allow: [names, request], settings: %s}\n", l.plugin, hash, l.settings)
+		if err := os.CopyFS(filepath.Join(dir, "plugins", l.plugin), os.DirFS("../dist/"+l.plugin)); err != nil {
+			t.Fatal(err)
+		}
 	}
-	if err := os.CopyFS(filepath.Join(dir, "plugins", plugin), os.DirFS("../dist/"+plugin)); err != nil {
+	if err := os.WriteFile(filepath.Join(dir, "config.yaml"), []byte(config), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	id := mustDocker(t, append([]string{"create", "--network", network, "-p", "127.0.0.1::8080", image(product)}, args...)...)
@@ -145,10 +145,16 @@ plugins:
 	return id
 }
 
-// serve starts product with plugin and returns its URL.
+// serve starts product with one plugin and returns its URL.
 func serve(t *testing.T, product, plugin, settings string) string {
 	t.Helper()
-	id := container(t, product, plugin, settings, "serve", "--config", "/config.yaml")
+	return serveAll(t, product, load{plugin, settings})
+}
+
+// serveAll starts product with plugins and returns its URL.
+func serveAll(t *testing.T, product string, plugins ...load) string {
+	t.Helper()
+	id := container(t, product, plugins, "serve", "--config", "/config.yaml")
 	mustDocker(t, "start", id)
 	url := "http://" + mustDocker(t, "port", id, "8080/tcp")
 	for deadline := time.Now().Add(30 * time.Second); ; time.Sleep(100 * time.Millisecond) {
@@ -325,6 +331,22 @@ func TestNameCaseOnPdbq(t *testing.T) {
 	}
 }
 
+// TestRulesAfterRenames: the README says that the rules of request_policy match
+// the paths that name_case makes.
+func TestRulesAfterRenames(t *testing.T) {
+	t.Parallel()
+	kebab := load{"name_case", `{paths: kebab}`}
+	for _, tc := range []struct {
+		deny   string
+		status int
+	}{{"GET:order_line", 200}, {"GET:order-line", 403}} {
+		url := serveAll(t, "pdbr", load{"request_policy", `{deny: ["` + tc.deny + `"]}`}, kebab)
+		if status, got := request(t, "pdbr", "GET", url+"/order-line", "", user); status != tc.status {
+			t.Errorf("deny %s: got %d %s, want %d", tc.deny, status, got, tc.status)
+		}
+	}
+}
+
 // TestRefusedSettings: a mistake in the settings stops the server from
 // starting, and says what is wrong.
 func TestRefusedSettings(t *testing.T) {
@@ -334,7 +356,7 @@ func TestRefusedSettings(t *testing.T) {
 		{"pdbr", "request_policy", `{deny: ["delete:person"]}`, `deny: "delete:person": the type is not * or one of`},
 		{"pdbr", "name_case", `{fields: kebab}`, `fields: "kebab" is not camel, snake or keep`},
 	} {
-		id := container(t, tc.product, tc.plugin, tc.settings, "serve", "--config", "/config.yaml")
+		id := container(t, tc.product, []load{{tc.plugin, tc.settings}}, "serve", "--config", "/config.yaml")
 		out, err := exec.Command("docker", "start", "-a", id).CombinedOutput()
 		if err == nil || !strings.Contains(string(out), tc.want) {
 			t.Errorf("%s with %s %s: %v\n%s", tc.product, tc.plugin, tc.settings, err, out)
