@@ -26,6 +26,12 @@ feature of both.
    $ sha256sum --check --ignore-missing checksums.txt
    ```
 
+   Or check where an archive was built with the GitHub CLI alone:
+
+   ```console
+   $ gh attestation verify request_policy.tar.gz --repo suprbdev/pdb-plugins
+   ```
+
 3. Unpack it where the server can read it: `tar -xzf request_policy.tar.gz -C /plugins`.
    In a container, mount that directory read-only.
 4. Load it. The hash is the one of `request_policy/plugin.yaml` in `checksums.txt`,
@@ -75,6 +81,11 @@ settings:
 This refuses introspection (`__schema`, `__type`) and every mutation that does not
 create something. Every root field of an operation must be allowed. `__typename` always
 is.
+
+> **Rules match the names that clients use,** after any plugin or smart comment has
+> changed them. When `name_case` serves `order_line` as `/order-line`,
+> `deny: ["GET:order_line"]` no longer matches anything, and nothing warns about it.
+> Write `GET:order-line`, and check the rules again when you change names.
 
 > **This is not access control.** The plugin sees root fields and the resource
 > addressed, not what is nested in them. With `deny: ["query:allSecrets"]`, a client
